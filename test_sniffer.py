@@ -1,8 +1,15 @@
 from scapy.all import sniff
 
-def show_packet(pkt):
+def show(pkt):
     print(pkt.summary())
 
-print("➡️ Capturando 5 pacotes... (move o rato, abre uma página, etc.)")
-packets = sniff(prn=show_packet, count=5)
-print("✅ Captura terminada!")
+print("Capturando 5 pacotes...")
+sniff(count=5, prn=show)
+print("Captura terminada!")
+
+
+from scapy.all import get_if_list
+
+print("Interfaces disponíveis:")
+for iface in get_if_list():
+    print(iface)
