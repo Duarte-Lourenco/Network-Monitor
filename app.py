@@ -6,7 +6,7 @@ Captura pacotes em tempo real usando Scapy, com contadores e gráficos atualizad
 import multiprocessing
 from collections import Counter
 import pandas as pd
-from streamlit_autorefresh import st_autorefresh
+import time
 
 import streamlit as st
 from scapy.all import sniff, TCP, UDP, ICMP
@@ -20,7 +20,6 @@ UPDATE_INTERVAL = 0.5  # segundos
 # ----------------------------
 # FUNÇÃO DE CAPTURA (PROCESSO SEPARADO)
 # ----------------------------
-
 def capture_packets(queue, iface_name):
     counter = Counter()
     def process(pkt):
@@ -39,7 +38,6 @@ def capture_packets(queue, iface_name):
 # ----------------------------
 # STREAMLIT
 # ----------------------------
-
 st.title("🔧 Monitor de Rede - Windows Confiável")
 
 # Contadores e estado
@@ -52,46 +50,71 @@ if 'packet_counter' not in st.session_state:
 capture_status = '🟢 A correr' if st.session_state.capture_process else '🔴 Parada'
 st.write(f"Estado da captura: {capture_status}")
 
-# Botões de controle
-col1, col2 = st.columns(2)
-with col1:
-    if st.button("▶️ Iniciar Captura") and st.session_state.capture_process is None:
-        st.session_state.capture_process = multiprocessing.Process(target=capture_packets, args=(st.session_state.queue, INTERFACE_DEFAULT))
+# Botão iniciar/parar captura
+if st.session_state.capture_process is None or not st.session_state.capture_process.is_alive():
+    if st.button("▶️ Iniciar Captura"):
+        st.session_state.capture_process = multiprocessing.Process(
+            target=capture_packets,
+            args=(st.session_state.queue, INTERFACE_DEFAULT),
+            daemon=True
+        )
         st.session_state.capture_process.start()
-with col2:
-    if st.button("⏹️ Parar Captura") and st.session_state.capture_process is not None:
+else:
+    if st.button("⏹️ Parar Captura"):
         st.session_state.capture_process.terminate()
         st.session_state.capture_process = None
 
 st.markdown("---")
 
-# Atualizar contadores da fila
-while not st.session_state.queue.empty():
-    st.session_state.packet_counter = st.session_state.queue.get()
-
-# KPIs
-st.metric("Total de Pacotes", st.session_state.packet_counter.get('TOTAL',0))
-st.subheader("Pacotes por Protocolo")
-for proto in ['TCP','UDP','ICMP','OUTROS']:
-    st.write(f"{proto}: {st.session_state.packet_counter.get(proto,0)}")
-
 # ----------------------------
-# Gráfico em tempo real
+# KPIs + Gráfico em tempo real
 # ----------------------------
-chart_area = st.empty()
+placeholder = st.empty()
 
-data = pd.DataFrame({
-    'Protocolo': ['TCP', 'UDP', 'ICMP', 'OUTROS'],
-    'Pacotes': [
-        st.session_state.packet_counter.get('TCP', 0),
-        st.session_state.packet_counter.get('UDP', 0),
-        st.session_state.packet_counter.get('ICMP', 0),
-        st.session_state.packet_counter.get('OUTROS', 0)
-    ]
-})
+# Loop de atualização
+while st.session_state.capture_process is not None and st.session_state.capture_process.is_alive():
+    # Atualizar contadores da fila
+    while not st.session_state.queue.empty():
+        st.session_state.packet_counter = st.session_state.queue.get()
 
-chart_area.bar_chart(data.set_index('Protocolo'))
+    # Atualizar layout dentro do placeholder
+    with placeholder.container():
+        st.metric("Total de Pacotes", st.session_state.packet_counter.get('TOTAL', 0))
+        st.subheader("Pacotes por Protocolo")
+        for proto in ['TCP', 'UDP', 'ICMP', 'OUTROS']:
+            st.write(f"{proto}: {st.session_state.packet_counter.get(proto, 0)}")
+
+        # Gráfico
+        data = pd.DataFrame({
+            'Protocolo': ['TCP', 'UDP', 'ICMP', 'OUTROS'],
+            'Pacotes': [
+                st.session_state.packet_counter.get('TCP', 0),
+                st.session_state.packet_counter.get('UDP', 0),
+                st.session_state.packet_counter.get('ICMP', 0),
+                st.session_state.packet_counter.get('OUTROS', 0)
+            ]
+        })
+        st.bar_chart(data.set_index('Protocolo'))
+
+    time.sleep(UPDATE_INTERVAL)
+
+# Quando a captura não está ativa, mostrar últimos valores
+if st.session_state.capture_process is None or not st.session_state.capture_process.is_alive():
+    with placeholder.container():
+        st.metric("Total de Pacotes", st.session_state.packet_counter.get('TOTAL', 0))
+        st.subheader("Pacotes por Protocolo")
+        for proto in ['TCP', 'UDP', 'ICMP', 'OUTROS']:
+            st.write(f"{proto}: {st.session_state.packet_counter.get(proto, 0)}")
+
+        data = pd.DataFrame({
+            'Protocolo': ['TCP', 'UDP', 'ICMP', 'OUTROS'],
+            'Pacotes': [
+                st.session_state.packet_counter.get('TCP', 0),
+                st.session_state.packet_counter.get('UDP', 0),
+                st.session_state.packet_counter.get('ICMP', 0),
+                st.session_state.packet_counter.get('OUTROS', 0)
+            ]
+        })
+        st.bar_chart(data.set_index('Protocolo'))
 
 st.info("💡 Gere tráfego abrindo páginas, pingando ou transmitindo dados na interface correta.")
-
-st_autorefresh(interval=500, key="datarefresh")
