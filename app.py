@@ -24,7 +24,37 @@ UPDATE_INTERVAL = 0.5  # segundos
 # ----------------------------
 def capture_packets(queue, iface_name):
     counter = Counter()
+    # Receber filtros do processo principal
+    import os
+    import json
+    filter_path = f"filters_{os.getpid()}.json"
+    if os.path.exists(filter_path):
+        with open(filter_path, "r") as f:
+            filters = json.load(f)
+    else:
+        filters = {}
+
+    def match_filters(pkt):
+        # IP
+        src_ip = getattr(pkt, 'src', None)
+        dst_ip = getattr(pkt, 'dst', None)
+        # Portas
+        sport = getattr(pkt, 'sport', None)
+        dport = getattr(pkt, 'dport', None)
+        # Filtros
+        if filters.get('src_ip') and src_ip != filters['src_ip']:
+            return False
+        if filters.get('dst_ip') and dst_ip != filters['dst_ip']:
+            return False
+        if filters.get('src_port') and str(sport) != str(filters['src_port']):
+            return False
+        if filters.get('dst_port') and str(dport) != str(filters['dst_port']):
+            return False
+        return True
+
     def process(pkt):
+        if not match_filters(pkt):
+            return
         if ICMP in pkt:
             counter['ICMP'] += 1
             proto = 'ICMP'
@@ -64,6 +94,7 @@ if 'packet_logs' not in st.session_state:
 interfaces = get_if_list()
 iface_name = st.selectbox("Escolha a interface de rede:", interfaces)
 
+
 # ----------------------------
 # SELEÇÃO DE PROTOCOLOS
 # ----------------------------
@@ -79,6 +110,21 @@ if st.checkbox("OUTROS", value=True):
     protocols_to_monitor.append("OUTROS")
 
 # ----------------------------
+# FILTROS AVANÇADOS
+# ----------------------------
+st.markdown("---")
+st.subheader("Filtros Avançados (opcional)")
+colf1, colf2 = st.columns(2)
+with colf1:
+    src_ip = st.text_input("IP de Origem", "")
+    src_port = st.text_input("Porta de Origem", "")
+    src_mac = st.text_input("MAC de Origem", "")
+with colf2:
+    dst_ip = st.text_input("IP de Destino", "")
+    dst_port = st.text_input("Porta de Destino", "")
+    dst_mac = st.text_input("MAC de Destino", "")
+
+# ----------------------------
 # BOTÃO INICIAR/PARAR CAPTURA
 # ----------------------------
 if st.session_state.capture_process is None or not st.session_state.capture_process.is_alive():
@@ -91,6 +137,25 @@ if st.session_state.capture_process is None or not st.session_state.capture_proc
         # Limpa a fila antiga
         while not st.session_state.queue.empty():
             st.session_state.queue.get()
+
+        # Salvar filtros em arquivo temporário para o processo filho
+        import os, json
+        filters = {}
+        if src_ip.strip():
+            filters['src_ip'] = src_ip.strip()
+        if dst_ip.strip():
+            filters['dst_ip'] = dst_ip.strip()
+        if src_port.strip():
+            filters['src_port'] = src_port.strip()
+        if dst_port.strip():
+            filters['dst_port'] = dst_port.strip()
+        if src_mac.strip():
+            filters['src_mac'] = src_mac.strip().lower()
+        if dst_mac.strip():
+            filters['dst_mac'] = dst_mac.strip().lower()
+        filter_path = f"filters_{os.getpid()+1}.json"  # +1: processo filho geralmente pega esse pid
+        with open(filter_path, "w") as f:
+            json.dump(filters, f)
 
         st.session_state.capture_process = multiprocessing.Process(
             target=capture_packets,
@@ -127,59 +192,85 @@ while st.session_state.capture_process is not None and st.session_state.capture_
         st.session_state.history.append(hist_entry)
         st.session_state.history = st.session_state.history[-100:]
 
-        # Logs detalhados
-        proto = "OUTROS"
-        sport = dport = None
-        if TCP in pkt:
-            proto = "TCP"
-            sport = pkt[TCP].sport
-            dport = pkt[TCP].dport
-        elif UDP in pkt:
-            proto = "UDP"
-            sport = pkt[UDP].sport
-            dport = pkt[UDP].dport
-        elif ICMP in pkt:
-            proto = "ICMP"
+        # Logs detalhados - aplicar filtros também aqui
+        def log_match_filters(pkt):
+            # Filtros IP e portas
+            if src_ip.strip() and getattr(pkt, 'src', None) != src_ip.strip():
+                return False
+            if dst_ip.strip() and getattr(pkt, 'dst', None) != dst_ip.strip():
+                return False
+            if src_port.strip() and str(getattr(pkt, 'sport', None)) != src_port.strip():
+                return False
+            if dst_port.strip() and str(getattr(pkt, 'dport', None)) != dst_port.strip():
+                return False
+            # Filtros MAC
+            eth_src = getattr(pkt, 'src', None)
+            eth_dst = getattr(pkt, 'dst', None)
+            if src_mac.strip() and eth_src and eth_src.lower() != src_mac.strip().lower():
+                return False
+            if dst_mac.strip() and eth_dst and eth_dst.lower() != dst_mac.strip().lower():
+                return False
+            return True
 
-        log_entry = {
-            "Tempo": time.time(),
-            "Protocolo": proto,
-            "Src": pkt.src if hasattr(pkt, "src") else "",
-            "Dst": pkt.dst if hasattr(pkt, "dst") else "",
-            "Sport": sport,
-            "Dport": dport,
-            "Tamanho (Bytes)": len(pkt)
-        }
-        st.session_state.packet_logs.append(log_entry)
-        st.session_state.packet_logs = st.session_state.packet_logs[-5000:]
+        if log_match_filters(pkt):
+            proto = "OUTROS"
+            sport = dport = None
+            if TCP in pkt:
+                proto = "TCP"
+                sport = pkt[TCP].sport
+                dport = pkt[TCP].dport
+            elif UDP in pkt:
+                proto = "UDP"
+                sport = pkt[UDP].sport
+                dport = pkt[UDP].dport
+            elif ICMP in pkt:
+                proto = "ICMP"
+
+            log_entry = {
+                "Tempo": time.time(),
+                "Protocolo": proto,
+                "Src": pkt.src if hasattr(pkt, "src") else "",
+                "Dst": pkt.dst if hasattr(pkt, "dst") else "",
+                "Sport": sport,
+                "Dport": dport,
+                "Tamanho (Bytes)": len(pkt)
+            }
+            st.session_state.packet_logs.append(log_entry)
+            st.session_state.packet_logs = st.session_state.packet_logs[-5000:]
 
     # Atualizar layout dentro do placeholder
     with placeholder.container():
-        st.metric("Total de Pacotes", st.session_state.packet_counter.get('TOTAL', 0))
+        # Gráficos e métricas baseados apenas nos logs filtrados
+        df_logs = pd.DataFrame(st.session_state.packet_logs)
+        st.metric("Total de Pacotes", len(df_logs))
         st.subheader("Pacotes por Protocolo")
         for proto in protocols_to_monitor:
-            st.write(f"{proto}: {st.session_state.packet_counter.get(proto, 0)}")
+            count = df_logs[df_logs["Protocolo"] == proto].shape[0] if not df_logs.empty else 0
+            st.write(f"{proto}: {count}")
 
         # Gráfico de barras
-        data_bar = pd.DataFrame({
-            'Protocolo': protocols_to_monitor,
-            'Pacotes': [st.session_state.packet_counter.get(proto, 0) for proto in protocols_to_monitor]
-        })
-        st.bar_chart(data_bar.set_index('Protocolo'))
+        if not df_logs.empty:
+            data_bar = pd.DataFrame({
+                'Protocolo': protocols_to_monitor,
+                'Pacotes': [df_logs[df_logs["Protocolo"] == proto].shape[0] for proto in protocols_to_monitor]
+            })
+            st.bar_chart(data_bar.set_index('Protocolo'))
 
-        # Gráfico temporal combinado
-        if st.session_state.history:
-            df_hist = pd.DataFrame(st.session_state.history)
-            df_hist["tempo"] = df_hist["tempo"] - df_hist["tempo"].iloc[0]
+            # Gráfico temporal combinado
             st.subheader("Gráfico temporal por protocolo")
-            st.line_chart(df_hist.set_index("tempo")[protocols_to_monitor])
+            df_logs_sorted = df_logs.sort_values("Tempo")
+            df_logs_sorted["Tempo"] = pd.to_datetime(df_logs_sorted["Tempo"], unit="s")
+            df_logs_sorted["Tempo"] = (df_logs_sorted["Tempo"] - df_logs_sorted["Tempo"].iloc[0]).dt.total_seconds()
+            for proto in protocols_to_monitor:
+                df_logs_sorted[proto] = (df_logs_sorted["Protocolo"] == proto).astype(int).cumsum()
+            st.line_chart(df_logs_sorted.set_index("Tempo")[protocols_to_monitor])
 
         # Logs detalhados
         st.subheader("Logs de Pacotes")
-        if st.session_state.packet_logs:
-            df_logs = pd.DataFrame(st.session_state.packet_logs)
-            df_logs["Tempo"] = pd.to_datetime(df_logs["Tempo"], unit="s")
-            st.dataframe(df_logs)
+        if not df_logs.empty:
+            df_logs_show = df_logs.copy()
+            df_logs_show["Tempo"] = pd.to_datetime(df_logs_show["Tempo"], unit="s")
+            st.dataframe(df_logs_show)
 
     time.sleep(UPDATE_INTERVAL)
 
@@ -188,29 +279,34 @@ while st.session_state.capture_process is not None and st.session_state.capture_
 # ----------------------------
 if st.session_state.capture_process is None or not st.session_state.capture_process.is_alive():
     with placeholder.container():
-        st.metric("Total de Pacotes", st.session_state.packet_counter.get('TOTAL', 0))
+        df_logs = pd.DataFrame(st.session_state.packet_logs)
+        st.metric("Total de Pacotes", len(df_logs))
         st.subheader("Pacotes por Protocolo")
         for proto in protocols_to_monitor:
-            st.write(f"{proto}: {st.session_state.packet_counter.get(proto, 0)}")
+            count = df_logs[df_logs["Protocolo"] == proto].shape[0] if not df_logs.empty else 0
+            st.write(f"{proto}: {count}")
 
-        data_bar = pd.DataFrame({
-            'Protocolo': protocols_to_monitor,
-            'Pacotes': [st.session_state.packet_counter.get(proto, 0) for proto in protocols_to_monitor]
-        })
-        st.bar_chart(data_bar.set_index('Protocolo'))
+        if not df_logs.empty:
+            data_bar = pd.DataFrame({
+                'Protocolo': protocols_to_monitor,
+                'Pacotes': [df_logs[df_logs["Protocolo"] == proto].shape[0] for proto in protocols_to_monitor]
+            })
+            st.bar_chart(data_bar.set_index('Protocolo'))
 
-        if st.session_state.history:
-            df_hist = pd.DataFrame(st.session_state.history)
-            df_hist["tempo"] = df_hist["tempo"] - df_hist["tempo"].iloc[0]
             st.subheader("Gráfico temporal por protocolo")
-            st.line_chart(df_hist.set_index("tempo")[protocols_to_monitor])
+            df_logs_sorted = df_logs.sort_values("Tempo")
+            df_logs_sorted["Tempo"] = pd.to_datetime(df_logs_sorted["Tempo"], unit="s")
+            df_logs_sorted["Tempo"] = (df_logs_sorted["Tempo"] - df_logs_sorted["Tempo"].iloc[0]).dt.total_seconds()
+            for proto in protocols_to_monitor:
+                df_logs_sorted[proto] = (df_logs_sorted["Protocolo"] == proto).astype(int).cumsum()
+            st.line_chart(df_logs_sorted.set_index("Tempo")[protocols_to_monitor])
 
         # Logs detalhados
-        if st.session_state.packet_logs:
-            df_logs = pd.DataFrame(st.session_state.packet_logs)
-            df_logs["Tempo"] = pd.to_datetime(df_logs["Tempo"], unit="s")
+        if not df_logs.empty:
+            df_logs_show = df_logs.copy()
+            df_logs_show["Tempo"] = pd.to_datetime(df_logs_show["Tempo"], unit="s")
             st.subheader("Logs de Pacotes")
-            st.dataframe(df_logs)
+            st.dataframe(df_logs_show)
 
 
 # ----------------------------
@@ -219,17 +315,19 @@ if st.session_state.capture_process is None or not st.session_state.capture_proc
 st.markdown("---")
 st.subheader("Exportar Dados")
 
+
 if st.session_state.history or st.session_state.packet_logs:
     # DataFrames
     df_history = pd.DataFrame(st.session_state.history)
 
     df_logs = pd.DataFrame(st.session_state.packet_logs)
-    # Formatar tempo de forma legível
-    df_logs["Tempo"] = pd.to_datetime(df_logs["Tempo"], unit="s").dt.strftime("%Y-%m-%d %H:%M:%S")
-    # Garantir que colunas estejam na ordem desejada
-    df_logs = df_logs[["Tempo", "Protocolo", "Src", "Dst", "Sport", "Dport", "Tamanho (Bytes)"]]
-    # Substituir valores None por string vazia
-    df_logs.fillna("", inplace=True)
+    if not df_logs.empty and "Tempo" in df_logs.columns:
+        # Formatar tempo de forma legível
+        df_logs["Tempo"] = pd.to_datetime(df_logs["Tempo"], unit="s").dt.strftime("%Y-%m-%d %H:%M:%S")
+        # Garantir que colunas estejam na ordem desejada
+        df_logs = df_logs[["Tempo", "Protocolo", "Src", "Dst", "Sport", "Dport", "Tamanho (Bytes)"]]
+        # Substituir valores None por string vazia
+        df_logs.fillna("", inplace=True)
 
     col1, col2 = st.columns(2)
     with col1:
