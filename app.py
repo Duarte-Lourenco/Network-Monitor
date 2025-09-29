@@ -77,7 +77,54 @@ def capture_packets(queue, iface_name):
 # ----------------------------
 # STREAMLIT
 # ----------------------------
-st.title("Monitor de Rede")
+# Configuração da página
+st.set_page_config(
+    page_title="Monitor de Rede",
+    page_icon="🌐",
+    layout="wide",  # ou "centered"
+    initial_sidebar_state="expanded"
+)
+
+st.title("🌐 Monitor de Rede")
+
+# CSS personalizado
+st.markdown("""
+<style>
+    .main > div {
+        padding-top: 2rem;
+    }
+    .metric-container {
+        background-color: #f0f2f6;
+        border-radius: 10px;
+        padding: 15px;
+        margin: 10px 0;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    .stButton > button {
+        background-color: #4CAF50;
+        color: white;
+        border-radius: 20px;
+        border: none;
+        padding: 0.5rem 1rem;
+        font-weight: bold;
+    }
+    .stButton > button:hover {
+        background-color: #45a049;
+        transform: translateY(-2px);
+        box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+    }
+    .sidebar .sidebar-content {
+        background-color: #f8f9fa;
+    }
+    h1, h2, h3 {
+        color: #1f77b4;
+    }
+    .stSelectbox > label {
+        color: #2c3e50;
+        font-weight: bold;
+    }
+</style>
+""", unsafe_allow_html=True)
 
 # Contadores e estado
 if 'packet_counter' not in st.session_state:
@@ -90,95 +137,276 @@ if 'packet_logs' not in st.session_state:
     st.session_state.packet_logs = []
 
 # ----------------------------
-# SELEÇÃO DE INTERFACE
+# SIDEBAR PARA CONTROLES
 # ----------------------------
-interfaces = get_if_list()
-iface_name = st.selectbox("Escolha a interface de rede:", interfaces)
+with st.sidebar:
+    st.header("⚙️ Configurações")
+    
+    # SELEÇÃO DE INTERFACE
+    st.subheader("🌐 Interface de Rede")
+    interfaces = get_if_list()
+    iface_name = st.selectbox("Escolha a interface:", interfaces)
+    
+    # SELEÇÃO DE PROTOCOLOS
+    st.subheader("📋 Protocolos a Monitorar")
+    protocols_to_monitor = []
+    
+    col_tcp, col_udp = st.columns(2)
+    with col_tcp:
+        if st.checkbox("🔗 TCP", value=True):
+            protocols_to_monitor.append("TCP")
+    with col_udp:
+        if st.checkbox("📡 UDP", value=True):
+            protocols_to_monitor.append("UDP")
+    
+    col_icmp, col_outros = st.columns(2)
+    with col_icmp:
+        if st.checkbox("📶 ICMP", value=True):
+            protocols_to_monitor.append("ICMP")
+    with col_outros:
+        if st.checkbox("🔍 OUTROS", value=True):
+            protocols_to_monitor.append("OUTROS")
 
+    # FILTROS AVANÇADOS
+    st.markdown("---")
+    st.subheader("🔍 Filtros Avançados")
+    
+    with st.expander("📍 Endereços IP"):
+        src_ip = st.text_input("IP de Origem", "", placeholder="Ex: 192.168.1.1")
+        dst_ip = st.text_input("IP de Destino", "", placeholder="Ex: 8.8.8.8")
+    
+    with st.expander("🚪 Portas"):
+        src_port = st.text_input("Porta de Origem", "", placeholder="Ex: 80")
+        dst_port = st.text_input("Porta de Destino", "", placeholder="Ex: 443")
+    
+    with st.expander("🏷️ Endereços MAC"):
+        src_mac = st.text_input("MAC de Origem", "", placeholder="Ex: AA:BB:CC:DD:EE:FF")
+        dst_mac = st.text_input("MAC de Destino", "", placeholder="Ex: 11:22:33:44:55:66")
 
 # ----------------------------
-# SELEÇÃO DE PROTOCOLOS
+# CONTROLES DE CAPTURA
 # ----------------------------
-protocols_to_monitor = []
-st.subheader("Protocolos a Monitorar")
-if st.checkbox("TCP", value=True):
-    protocols_to_monitor.append("TCP")
-if st.checkbox("UDP", value=True):
-    protocols_to_monitor.append("UDP")
-if st.checkbox("ICMP", value=True):
-    protocols_to_monitor.append("ICMP")
-if st.checkbox("OUTROS", value=True):
-    protocols_to_monitor.append("OUTROS")
+st.markdown("### 🎯 Controle de Captura")
 
-# ----------------------------
-# FILTROS AVANÇADOS
-# ----------------------------
-st.markdown("---")
-st.subheader("Filtros Avançados (opcional)")
-colf1, colf2 = st.columns(2)
-with colf1:
-    src_ip = st.text_input("IP de Origem", "")
-    src_port = st.text_input("Porta de Origem", "")
-    src_mac = st.text_input("MAC de Origem", "")
-with colf2:
-    dst_ip = st.text_input("IP de Destino", "")
-    dst_port = st.text_input("Porta de Destino", "")
-    dst_mac = st.text_input("MAC de Destino", "")
-
-# ----------------------------
-# BOTÃO INICIAR/PARAR CAPTURA
-# ----------------------------
-if st.session_state.capture_process is None or not st.session_state.capture_process.is_alive():
-    if st.button("▶️ Iniciar Captura"):
-        # Reset histórico, contadores e logs
-        st.session_state.packet_counter = Counter()
-        st.session_state.history = []
-        st.session_state.packet_logs = []
-
-        # Limpa a fila antiga
-        while not st.session_state.queue.empty():
-            st.session_state.queue.get()
-
-        # Salvar filtros em arquivo temporário para o processo filho
-        import os, json
-        filters = {}
-        if src_ip.strip():
-            filters['src_ip'] = src_ip.strip()
-        if dst_ip.strip():
-            filters['dst_ip'] = dst_ip.strip()
-        if src_port.strip():
-            filters['src_port'] = src_port.strip()
-        if dst_port.strip():
-            filters['dst_port'] = dst_port.strip()
-        if src_mac.strip():
-            filters['src_mac'] = src_mac.strip().lower()
-        if dst_mac.strip():
-            filters['dst_mac'] = dst_mac.strip().lower()
-        filter_path = f"filters_{os.getpid()+1}.json"  # +1: processo filho geralmente pega esse pid
-        with open(filter_path, "w") as f:
-            json.dump(filters, f)
-
-        st.session_state.capture_process = multiprocessing.Process(
-            target=capture_packets,
-            args=(st.session_state.queue, iface_name),
-            daemon=True
-        )
-        st.session_state.capture_process.start()
-        st.rerun()
+# Status da captura
+if st.session_state.capture_process is not None and st.session_state.capture_process.is_alive():
+    st.success("🟢 Captura em andamento...")
+    status_text = "Capturando pacotes em tempo real"
 else:
-    if st.button("⏹️ Parar Captura"):
-        st.session_state.capture_process.terminate()
-        st.session_state.capture_process = None
-        st.rerun()
+    st.info("🔴 Captura parada")
+    status_text = "Pronto para iniciar captura"
+
+st.markdown(f"**Status:** {status_text}")
+
+col_start, col_stop = st.columns(2)
+
+if st.session_state.capture_process is None or not st.session_state.capture_process.is_alive():
+    with col_start:
+        if st.button("🚀 Iniciar Captura", type="primary", use_container_width=True):
+            # Reset histórico, contadores e logs
+            st.session_state.packet_counter = Counter()
+            st.session_state.history = []
+            st.session_state.packet_logs = []
+
+            # Limpa a fila antiga
+            while not st.session_state.queue.empty():
+                st.session_state.queue.get()
+
+            # Salvar filtros em arquivo temporário para o processo filho
+            import os, json
+            filters = {}
+            if src_ip.strip():
+                filters['src_ip'] = src_ip.strip()
+            if dst_ip.strip():
+                filters['dst_ip'] = dst_ip.strip()
+            if src_port.strip():
+                filters['src_port'] = src_port.strip()
+            if dst_port.strip():
+                filters['dst_port'] = dst_port.strip()
+            if src_mac.strip():
+                filters['src_mac'] = src_mac.strip().lower()
+            if dst_mac.strip():
+                filters['dst_mac'] = dst_mac.strip().lower()
+            filter_path = f"filters_{os.getpid()+1}.json"  # +1: processo filho geralmente pega esse pid
+            with open(filter_path, "w") as f:
+                json.dump(filters, f)
+
+            st.session_state.capture_process = multiprocessing.Process(
+                target=capture_packets,
+                args=(st.session_state.queue, iface_name),
+                daemon=True
+            )
+            st.session_state.capture_process.start()
+            st.rerun()
+else:
+    with col_stop:
+        if st.button("🛑 Parar Captura", type="secondary", use_container_width=True):
+            st.session_state.capture_process.terminate()
+            st.session_state.capture_process = None
+            st.rerun()
 
 st.markdown("---")
+
+# ----------------------------
+# FUNÇÃO PARA RENDERIZAR DADOS
+# ----------------------------
+def render_data_display(df_logs, protocols_to_monitor, is_realtime=True, iteration_id=None):
+    """Função para renderizar métricas, gráficos e logs"""
+    # Sufixo único para chaves baseado no modo e timestamp
+    base_suffix = "realtime" if is_realtime else "static"
+    
+    # Adicionar ID único para evitar duplicatas
+    if iteration_id is not None:
+        suffix = f"{base_suffix}_{iteration_id}"
+    else:
+        # Para modo estático, usar timestamp atual
+        suffix = f"{base_suffix}_{int(time.time() * 1000)}"
+    
+    # Métricas em cards
+    col1, col2, col3, col4, col5 = st.columns(5)
+    
+    with col1:
+        st.markdown(
+            f"""
+            <div class="metric-container">
+                <h3 style="color: #1f77b4; text-align: center; margin-bottom: 10px;">📊 Total</h3>
+                <h2 style="text-align: center; color: #2c3e50; margin: 0;">{len(df_logs)}</h2>
+            </div>
+            """, unsafe_allow_html=True
+        )
+    
+    for i, proto in enumerate(protocols_to_monitor[:4]):
+        count = df_logs[df_logs["Protocolo"] == proto].shape[0] if not df_logs.empty else 0
+        icons = {"TCP": "🔗", "UDP": "📡", "ICMP": "📶", "OUTROS": "🔍"}
+        colors = {"TCP": "#FF6B6B", "UDP": "#4ECDC4", "ICMP": "#45B7D1", "OUTROS": "#96CEB4"}
+        
+        with [col2, col3, col4, col5][i]:
+            st.markdown(
+                f"""
+                <div class="metric-container">
+                    <h3 style="color: {colors.get(proto, '#1f77b4')}; text-align: center; margin-bottom: 10px;">{icons.get(proto, '📦')} {proto}</h3>
+                    <h2 style="text-align: center; color: #2c3e50; margin: 0;">{count}</h2>
+                </div>
+                """, unsafe_allow_html=True
+            )
+
+    if not df_logs.empty:
+        # Gráfico de barras
+        st.markdown("### 📊 Análise por Protocolo")
+        data_bar = pd.DataFrame({
+            'Protocolo': protocols_to_monitor,
+            'Pacotes': [df_logs[df_logs["Protocolo"] == proto].shape[0] for proto in protocols_to_monitor]
+        })
+        
+        color_map = {"TCP": "#FF6B6B", "UDP": "#4ECDC4", "ICMP": "#45B7D1", "OUTROS": "#96CEB4"}
+        
+        fig_bar = px.bar(
+            data_bar, 
+            x="Protocolo", 
+            y="Pacotes", 
+            color="Protocolo",
+            color_discrete_map=color_map,
+            title="📈 Distribuição de Pacotes por Protocolo"
+        )
+        fig_bar.update_layout(
+            title_font_size=18,
+            title_x=0.5,
+            showlegend=False,
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+        )
+        fig_bar.update_traces(
+            texttemplate='%{y}', 
+            textposition='outside',
+            hovertemplate='<b>%{x}</b><br>Pacotes: %{y}<extra></extra>'
+        )
+        st.plotly_chart(fig_bar, use_container_width=True, key=f"bar_chart_{suffix}")
+
+        # Gráfico temporal
+        st.markdown("### 📈 Evolução Temporal")
+        df_logs_sorted = df_logs.sort_values("Tempo")
+        df_logs_sorted["Tempo"] = pd.to_datetime(df_logs_sorted["Tempo"], unit="s")
+        df_logs_sorted["Tempo"] = (df_logs_sorted["Tempo"] - df_logs_sorted["Tempo"].iloc[0]).dt.total_seconds()
+        for proto in protocols_to_monitor:
+            df_logs_sorted[proto] = (df_logs_sorted["Protocolo"] == proto).astype(int).cumsum()
+        
+        fig_line = px.line(
+            df_logs_sorted, 
+            x="Tempo", 
+            y=protocols_to_monitor, 
+            title="📊 Evolução Cumulativa de Pacotes por Protocolo",
+            color_discrete_map=color_map
+        )
+        fig_line.update_layout(
+            title_font_size=18,
+            title_x=0.5,
+            xaxis_title="Tempo (segundos)",
+            yaxis_title="Número de Pacotes",
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            hovermode='x unified'
+        )
+        fig_line.update_traces(line=dict(width=3))
+        st.plotly_chart(fig_line, use_container_width=True, key=f"line_chart_{suffix}")
+
+    # Logs detalhados
+    if not df_logs.empty:
+        st.markdown("### 📋 Logs Detalhados de Pacotes")
+        df_logs_show = df_logs.copy()
+        df_logs_show["Tempo"] = pd.to_datetime(df_logs_show["Tempo"], unit="s")
+        
+        # Estatísticas rápidas
+        col_stats1, col_stats2, col_stats3 = st.columns(3)
+        with col_stats1:
+            st.metric("📦 Total de Pacotes", len(df_logs_show))
+        with col_stats2:
+            avg_size = df_logs_show["Tamanho (Bytes)"].mean() if len(df_logs_show) > 0 else 0
+            st.metric("📏 Tamanho Médio", f"{avg_size:.1f} bytes")
+        with col_stats3:
+            protocols_count = df_logs_show["Protocolo"].nunique()
+            st.metric("🔗 Protocolos Únicos", protocols_count)
+        
+        # Filtros para a tabela
+        col_filter1, col_filter2 = st.columns(2)
+        with col_filter1:
+            protocol_filter = st.selectbox("Filtrar por Protocolo:", ["Todos"] + list(df_logs_show["Protocolo"].unique()), key=f"protocol_filter_{suffix}")
+        with col_filter2:
+            show_last = st.number_input("Mostrar últimos N pacotes:", min_value=10, max_value=1000, value=100, key=f"show_last_{suffix}")
+        
+        # Aplicar filtros
+        if protocol_filter != "Todos":
+            df_logs_show = df_logs_show[df_logs_show["Protocolo"] == protocol_filter]
+        
+        df_logs_show = df_logs_show.tail(show_last)
+        
+        st.dataframe(
+            df_logs_show,
+            use_container_width=True,
+            height=400,
+            key=f"dataframe_{suffix}",
+            column_config={
+                "Protocolo": st.column_config.TextColumn("🔗 Protocolo", width="small"),
+                "Src": st.column_config.TextColumn("📤 Origem", width="medium"),
+                "Dst": st.column_config.TextColumn("📥 Destino", width="medium"),
+                "Sport": st.column_config.NumberColumn("🚪 Porta Orig.", width="small"),
+                "Dport": st.column_config.NumberColumn("🚪 Porta Dest.", width="small"),
+                "Tamanho (Bytes)": st.column_config.NumberColumn("📏 Tamanho", width="small"),
+                "Tempo": st.column_config.DatetimeColumn("🕒 Timestamp", width="medium")
+            }
+        )
 
 # ----------------------------
 # KPIs + Gráfico em tempo real
 # ----------------------------
 placeholder = st.empty()
 
+# Contador de iterações para chaves únicas
+if 'iteration_counter' not in st.session_state:
+    st.session_state.iteration_counter = 0
+
 while st.session_state.capture_process is not None and st.session_state.capture_process.is_alive():
+    # Incrementar contador a cada iteração
+    st.session_state.iteration_counter += 1
     # Atualizar contadores da fila
     while not st.session_state.queue.empty():
         item = st.session_state.queue.get()
@@ -243,45 +471,7 @@ while st.session_state.capture_process is not None and st.session_state.capture_
     with placeholder.container():
         # Gráficos e métricas baseados apenas nos logs filtrados
         df_logs = pd.DataFrame(st.session_state.packet_logs)
-        st.metric("Total de Pacotes", len(df_logs))
-        st.subheader("Pacotes por Protocolo")
-        for proto in protocols_to_monitor:
-            count = df_logs[df_logs["Protocolo"] == proto].shape[0] if not df_logs.empty else 0
-            st.write(f"{proto}: {count}")
-
-        # Gráfico de barras interativo
-        if not df_logs.empty:
-            data_bar = pd.DataFrame({
-                'Protocolo': protocols_to_monitor,
-                'Pacotes': [df_logs[df_logs["Protocolo"] == proto].shape[0] for proto in protocols_to_monitor]
-            })
-            fig_bar = px.bar(data_bar, x=data_bar.index, y="Pacotes", color="Protocolo", barmode="group",
-                            labels={"x": "Protocolo"}, title="Pacotes por Protocolo")
-            # Key único para cada contexto
-            if st.session_state.capture_process is not None and st.session_state.capture_process.is_alive():
-                st.plotly_chart(fig_bar, use_container_width=True, key=f"bar_{time.time()}")
-            else:
-                st.plotly_chart(fig_bar, use_container_width=True, key="bar_parado")
-
-            # Gráfico temporal combinado interativo
-            st.subheader("Gráfico temporal por protocolo")
-            df_logs_sorted = df_logs.sort_values("Tempo")
-            df_logs_sorted["Tempo"] = pd.to_datetime(df_logs_sorted["Tempo"], unit="s")
-            df_logs_sorted["Tempo"] = (df_logs_sorted["Tempo"] - df_logs_sorted["Tempo"].iloc[0]).dt.total_seconds()
-            for proto in protocols_to_monitor:
-                df_logs_sorted[proto] = (df_logs_sorted["Protocolo"] == proto).astype(int).cumsum()
-            fig_line = px.line(df_logs_sorted, x="Tempo", y=protocols_to_monitor, title="Gráfico temporal por protocolo")
-            if st.session_state.capture_process is not None and st.session_state.capture_process.is_alive():
-                st.plotly_chart(fig_line, use_container_width=True, key=f"line_{time.time()}")
-            else:
-                st.plotly_chart(fig_line, use_container_width=True, key="line_parado")
-
-        # Logs detalhados
-        st.subheader("Logs de Pacotes")
-        if not df_logs.empty:
-            df_logs_show = df_logs.copy()
-            df_logs_show["Tempo"] = pd.to_datetime(df_logs_show["Tempo"], unit="s")
-            st.dataframe(df_logs_show)
+        render_data_display(df_logs, protocols_to_monitor, is_realtime=True, iteration_id=st.session_state.iteration_counter)
 
     time.sleep(UPDATE_INTERVAL)
 
@@ -291,52 +481,19 @@ while st.session_state.capture_process is not None and st.session_state.capture_
 if st.session_state.capture_process is None or not st.session_state.capture_process.is_alive():
     with placeholder.container():
         df_logs = pd.DataFrame(st.session_state.packet_logs)
-        st.metric("Total de Pacotes", len(df_logs))
-        st.subheader("Pacotes por Protocolo")
-        for proto in protocols_to_monitor:
-            count = df_logs[df_logs["Protocolo"] == proto].shape[0] if not df_logs.empty else 0
-            st.write(f"{proto}: {count}")
-
-        if not df_logs.empty:
-            data_bar = pd.DataFrame({
-                'Protocolo': protocols_to_monitor,
-                'Pacotes': [df_logs[df_logs["Protocolo"] == proto].shape[0] for proto in protocols_to_monitor]
-            })
-            fig_bar = px.bar(data_bar, x=data_bar.index, y="Pacotes", color="Protocolo", barmode="group",
-                            labels={"x": "Protocolo"}, title="Pacotes por Protocolo")
-            key_bar = "bar_parado"
-            st.plotly_chart(fig_bar, use_container_width=True, key=key_bar)
-
-            st.subheader("Gráfico temporal por protocolo")
-            df_logs_sorted = df_logs.sort_values("Tempo")
-            df_logs_sorted["Tempo"] = pd.to_datetime(df_logs_sorted["Tempo"], unit="s")
-            df_logs_sorted["Tempo"] = (df_logs_sorted["Tempo"] - df_logs_sorted["Tempo"].iloc[0]).dt.total_seconds()
-            for proto in protocols_to_monitor:
-                df_logs_sorted[proto] = (df_logs_sorted["Protocolo"] == proto).astype(int).cumsum()
-            fig_line = px.line(df_logs_sorted, x="Tempo", y=protocols_to_monitor, title="Gráfico temporal por protocolo")
-            key_line = "line_parado"
-            st.plotly_chart(fig_line, use_container_width=True, key=key_line)
-
-        # Logs detalhados
-        if not df_logs.empty:
-            df_logs_show = df_logs.copy()
-            df_logs_show["Tempo"] = pd.to_datetime(df_logs_show["Tempo"], unit="s")
-            st.subheader("Logs de Pacotes")
-            st.dataframe(df_logs_show)
-
+        render_data_display(df_logs, protocols_to_monitor, is_realtime=False)
 
 # ----------------------------
 # EXPORTAÇÃO DE DADOS
 # ----------------------------
 st.markdown("---")
-st.subheader("Exportar Dados")
-
+st.markdown("### 💾 Exportação de Dados")
 
 if st.session_state.history or st.session_state.packet_logs:
     # DataFrames
     df_history = pd.DataFrame(st.session_state.history)
-
     df_logs = pd.DataFrame(st.session_state.packet_logs)
+    
     if not df_logs.empty and "Tempo" in df_logs.columns:
         # Formatar tempo de forma legível
         df_logs["Tempo"] = pd.to_datetime(df_logs["Tempo"], unit="s").dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -345,32 +502,70 @@ if st.session_state.history or st.session_state.packet_logs:
         # Substituir valores None por string vazia
         df_logs.fillna("", inplace=True)
 
+    # Informações sobre os dados
+    col_info1, col_info2 = st.columns(2)
+    with col_info1:
+        st.info(f"📈 **Histórico:** {len(df_history)} registros temporais")
+    with col_info2:
+        st.info(f"📋 **Logs:** {len(df_logs)} pacotes capturados")
+
+    # Botões de download organizados
+    st.markdown("#### 📊 Histórico Temporal")
     col1, col2 = st.columns(2)
     with col1:
         st.download_button(
-            label="Exportar histórico (CSV)",
+            label="📄 Exportar Histórico (CSV)",
             data=df_history.to_csv(index=False, sep=';').encode('utf-8'),
             file_name="historico_pacotes.csv",
-            mime="text/csv"
-        )
-        st.download_button(
-            label="Exportar histórico (JSON)",
-            data=df_history.to_json(orient="records", indent=2).encode('utf-8'),
-            file_name="historico_pacotes.json",
-            mime="application/json"
+            mime="text/csv",
+            type="secondary",
+            use_container_width=True
         )
     with col2:
         st.download_button(
-            label="Exportar logs (CSV)",
-            data=df_logs.to_csv(index=False, sep=';').encode('utf-8'),
-            file_name="logs_pacotes.csv",
-            mime="text/csv"
-        )
-        st.download_button(
-            label="Exportar logs (JSON)",
-            data=df_logs.to_json(orient="records", indent=2).encode('utf-8'),
-            file_name="logs_pacotes.json",
-            mime="application/json"
+            label="📋 Exportar Histórico (JSON)",
+            data=df_history.to_json(orient="records", indent=2).encode('utf-8'),
+            file_name="historico_pacotes.json",
+            mime="application/json",
+            type="secondary",
+            use_container_width=True
         )
 
-st.info("Gere tráfego abrindo páginas, pingando ou transmitindo dados na interface correta.")
+    st.markdown("#### 📦 Logs Detalhados")
+    col3, col4 = st.columns(2)
+    with col3:
+        st.download_button(
+            label="📄 Exportar Logs (CSV)",
+            data=df_logs.to_csv(index=False, sep=';').encode('utf-8'),
+            file_name="logs_pacotes.csv",
+            mime="text/csv",
+            type="secondary",
+            use_container_width=True
+        )
+    with col4:
+        st.download_button(
+            label="📋 Exportar Logs (JSON)",
+            data=df_logs.to_json(orient="records", indent=2).encode('utf-8'),
+            file_name="logs_pacotes.json",
+            mime="application/json",
+            type="secondary",
+            use_container_width=True
+        )
+else:
+    st.warning("⚠️ Nenhum dado disponível para exportação. Inicie uma captura primeiro!")
+
+st.markdown("---")
+st.markdown(
+    """
+    <div style="text-align: center; padding: 20px; background-color: #f8f9fa; border-radius: 10px; margin-top: 20px;">
+        <h4>💡 Dicas de Uso</h4>
+        <p>• Gere tráfego abrindo páginas web, pingando ou transmitindo dados</p>
+        <p>• Use os filtros avançados para focar em tráfego específico</p>
+        <p>• Monitore diferentes protocolos simultaneamente</p>
+        <p>• Exporte os dados para análise posterior</p>
+        <br>
+        <small style="color: #6c757d;">🌐 Monitor de Rede - Desenvolvido com Streamlit & Scapy</small>
+    </div>
+    """, 
+    unsafe_allow_html=True
+)
