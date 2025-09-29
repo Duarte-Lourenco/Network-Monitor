@@ -9,6 +9,7 @@ Inclui logs detalhados dos pacotes capturados.
 import multiprocessing
 from collections import Counter
 import pandas as pd
+import plotly.express as px
 import time
 
 import streamlit as st
@@ -248,22 +249,32 @@ while st.session_state.capture_process is not None and st.session_state.capture_
             count = df_logs[df_logs["Protocolo"] == proto].shape[0] if not df_logs.empty else 0
             st.write(f"{proto}: {count}")
 
-        # Gráfico de barras
+        # Gráfico de barras interativo
         if not df_logs.empty:
             data_bar = pd.DataFrame({
                 'Protocolo': protocols_to_monitor,
                 'Pacotes': [df_logs[df_logs["Protocolo"] == proto].shape[0] for proto in protocols_to_monitor]
             })
-            st.bar_chart(data_bar.set_index('Protocolo'))
+            fig_bar = px.bar(data_bar, x=data_bar.index, y="Pacotes", color="Protocolo", barmode="group",
+                            labels={"x": "Protocolo"}, title="Pacotes por Protocolo")
+            # Key único para cada contexto
+            if st.session_state.capture_process is not None and st.session_state.capture_process.is_alive():
+                st.plotly_chart(fig_bar, use_container_width=True, key=f"bar_{time.time()}")
+            else:
+                st.plotly_chart(fig_bar, use_container_width=True, key="bar_parado")
 
-            # Gráfico temporal combinado
+            # Gráfico temporal combinado interativo
             st.subheader("Gráfico temporal por protocolo")
             df_logs_sorted = df_logs.sort_values("Tempo")
             df_logs_sorted["Tempo"] = pd.to_datetime(df_logs_sorted["Tempo"], unit="s")
             df_logs_sorted["Tempo"] = (df_logs_sorted["Tempo"] - df_logs_sorted["Tempo"].iloc[0]).dt.total_seconds()
             for proto in protocols_to_monitor:
                 df_logs_sorted[proto] = (df_logs_sorted["Protocolo"] == proto).astype(int).cumsum()
-            st.line_chart(df_logs_sorted.set_index("Tempo")[protocols_to_monitor])
+            fig_line = px.line(df_logs_sorted, x="Tempo", y=protocols_to_monitor, title="Gráfico temporal por protocolo")
+            if st.session_state.capture_process is not None and st.session_state.capture_process.is_alive():
+                st.plotly_chart(fig_line, use_container_width=True, key=f"line_{time.time()}")
+            else:
+                st.plotly_chart(fig_line, use_container_width=True, key="line_parado")
 
         # Logs detalhados
         st.subheader("Logs de Pacotes")
@@ -291,7 +302,10 @@ if st.session_state.capture_process is None or not st.session_state.capture_proc
                 'Protocolo': protocols_to_monitor,
                 'Pacotes': [df_logs[df_logs["Protocolo"] == proto].shape[0] for proto in protocols_to_monitor]
             })
-            st.bar_chart(data_bar.set_index('Protocolo'))
+            fig_bar = px.bar(data_bar, x=data_bar.index, y="Pacotes", color="Protocolo", barmode="group",
+                            labels={"x": "Protocolo"}, title="Pacotes por Protocolo")
+            key_bar = "bar_parado"
+            st.plotly_chart(fig_bar, use_container_width=True, key=key_bar)
 
             st.subheader("Gráfico temporal por protocolo")
             df_logs_sorted = df_logs.sort_values("Tempo")
@@ -299,7 +313,9 @@ if st.session_state.capture_process is None or not st.session_state.capture_proc
             df_logs_sorted["Tempo"] = (df_logs_sorted["Tempo"] - df_logs_sorted["Tempo"].iloc[0]).dt.total_seconds()
             for proto in protocols_to_monitor:
                 df_logs_sorted[proto] = (df_logs_sorted["Protocolo"] == proto).astype(int).cumsum()
-            st.line_chart(df_logs_sorted.set_index("Tempo")[protocols_to_monitor])
+            fig_line = px.line(df_logs_sorted, x="Tempo", y=protocols_to_monitor, title="Gráfico temporal por protocolo")
+            key_line = "line_parado"
+            st.plotly_chart(fig_line, use_container_width=True, key=key_line)
 
         # Logs detalhados
         if not df_logs.empty:
